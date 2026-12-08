@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flash Token</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 540px; margin: 32px auto;
+         padding: 0 16px; background: #0b0e14; color: #e6e6e6; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .sub { color: #7d879c; font-size: 12px; margin-bottom: 20px; }
+  label { display: block; font-size: 12px; color: #9aa4b8; margin-top: 14px; }
+  input, select, button { width: 100%; padding: 11px; margin-top: 6px; box-sizing: border-box;
+    border-radius: 8px; border: 1px solid #252b38; background: #12161f; color: #eee; font: inherit; }
+  button { background: #2b6cff; border: 0; font-weight: 600; cursor: pointer; margin-top: 18px; }
+  button:disabled { background: #2a3350; cursor: not-allowed; }
+  button.ghost { background: #1a1f2b; border: 1px solid #252b38; font-weight: 500; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  #out { background: #12161f; padding: 12px; border-radius: 8px; font-size: 12px;
+         white-space: pre-wrap; word-break: break-all; margin-top: 16px; display: none; }
+  #out.show { display: block; }
+  .warn { color: #ffb347; font-size: 12px; margin-top: 10px; display: none; }
+  .warn.show { display: block; }
+  .ok { color: #4ade80; }
+  .err { color: #f87171; }
+  a { color: #6ea8ff; }
+  code { background: #12161f; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Flash Token</h1>
+<div class="sub">Deploys a real token to your wallet. BNB Smart Chain.</div>
+
+<button id="connect" class="ghost">Connect MetaMask</button>
+<div id="warn" class="warn"></div>
+
+<label>Recipient address</label>
+<input id="to" placeholder="0x…" autocomplete="off">
+
+<div class="row">
+  <div>
+    <label>Amount</label>
+    <input id="amt" value="1000000" inputmode="numeric">
+  </div>
+  <div>
+    <label>Symbol</label>
+    <input id="sym" value="USDT">
+  </div>
+  <div>
+    <label>Decimals</label>
+    <input id="dec" value="18" inputmode="numeric">
+  </div>
+</div>
+
+<label>Token name</label>
+<input id="name" value="Tether USD">
+
+<button id="go">Flash</button>
+<div id="out"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const out = $('out');
+
+function show(html, cls = '') {
+  out.className = 'show ' + cls;
+  out.innerHTML = html;
+}
+
+async function ensureChain() {
+  try {
+    await window.ethereum.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: '0x38' }]
+    });
+  } catch (e) {
+    if (e.code === 4902) {
+      await window.ethereum.request({
+        method: 'wallet_addEthereumChain',
+        params: [{
+          chainId: '0x38',
+          chainName: 'BNB Smart Chain',
+          nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
+          rpcUrls: ['https://bsc-dataseed.binance.org'],
+          blockExplorerUrls: ['https://bscscan.com']
+        }]
+      });
+    }
+  }
+}
+
+$('connect').onclick = async () => {
+  if (!window.ethereum) return show('No wallet extension found.', 'err');
+  const [acct] = await window.ethereum.request({ method: 'eth_requestAccounts' });
+  await ensureChain();
+  $('to').value = acct;
+  $('connect').textContent = acct.slice(0, 6) + '…' + acct.slice(-4);
+  $('connect').disabled = true;
+
+  const info = await fetch('/api/info').then(r => r.json());
+  if (info.balance !== undefined && Number(info.balance) < 0.001) {
+    $('warn').className = 'warn show';
+    $('warn').textContent = `Deployer ${info.deployer} holds ${Number(info.balance).toFixed(4)} BNB. Top it up before flashing.`;
+  }
+};
+
+$('go').onclick = async () => {
+  const btn = $('go');
+  btn.disabled = true;
+  show('Deploying — wait for confirmation…');
+
+  try {
+    const r = await fetch('/api/flash', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        to: $('to').value.trim(),
+        amount: $('amt').value,
+        symbol: $('sym').value.trim(),
+        decimals: Number($('dec').value),
+        name: $('name').value.trim()
+      })
+    });
+    const j = await r.json();
+
+    if (j.error) {
+      show('Error: ' + j.error, 'err');
+      return;
+    }
+
+    show(
+      '<span class="ok">Token deployed.</span><br><br>' +
+      'Contract: <code>' + j.token + '</code><br>' +
+      'Tx: <a href="' + j.explorer + '" target="_blank" rel="noopener">' + j.tx.slice(0, 18) + '…</a><br>' +
+      'Contract page: <a href="' + j.tokenExplorer + '" target="_blank" rel="noopener">BscScan</a>'
+    );
+
+    try {
+      await window.ethereum.request({
+        method: 'wallet_watchAsset',
+        params: {
+          type: 'ERC20',
+          options: {
+            address: j.token,
+            symbol: $('sym').value.trim(),
+            decimals: Number($('dec').value)
+          }
+        }
+      });
+    } catch { /* user declined the add */ }
+
+    const copy = document.createElement('button');
+    copy.className = 'ghost';
+    copy.textContent = 'Copy contract address';
+    copy.onclick = () => navigator.clipboard.writeText(j.token);
+    out.appendChild(copy);
+  } catch (e) {
+    show('Error: ' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>
