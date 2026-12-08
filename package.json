@@ -1,0 +1,17 @@
+{
+  "name": "flasher",
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build:contract": "node build.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ethers": "^6.13.2"
+  },
+  "devDependencies": {
+    "solc": "0.8.26"
+  }
+}
